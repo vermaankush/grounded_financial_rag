@@ -1,0 +1,26 @@
+# Runtime dependencies. For development, prefer `pip install -e .[dev]`
+# (installs the console scripts finrag-chat / finrag-ingest / finrag-mcp).
+#
+# Versions are left unpinned so pip resolves a mutually compatible set; run
+# `pip freeze > requirements.lock.txt` to capture an exact, reproducible set.
+
+# ingestion + retrieval
+requests
+pypdf
+defusedxml
+numpy
+sentence-transformers
+
+# agent (LangChain / LangGraph + Google Gemini)
+langchain
+langchain-core
+langchain-google-genai
+langgraph
+python-dotenv
+
+# MCP server
+fastmcp
+
+# optional pgvector backend (dense retrieval in Postgres)
+psycopg[binary]
+pgvector

@@ -1,0 +1,31 @@
+# Secrets
+.env
+
+# Byte-compiled / packaging artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.eggs/
+
+# Virtual environments
+rag_env/
+.venv/
+venv/
+env/
+
+# Download cache (large, re-fetchable NSE source filings). The derived corpus
+# (data/chunks.jsonl) is kept so the repo works out of the box.
+data/raw/
+# Derived embedding matrix (rebuilt on first run from chunks.jsonl).
+data/.embeddings.npz
+
+# Tooling
+.streamlit/secrets.toml
+.pytest_cache/
+.ipynb_checkpoints/
+.DS_Store
+
+# Reproducible lockfile (optional, generated)
+requirements.lock.txt
