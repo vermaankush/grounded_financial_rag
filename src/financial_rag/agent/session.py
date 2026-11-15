@@ -1,5 +1,5 @@
 """
-Shared agent-invocation helpers.
+Shared helpers for running the agent (the AI that answers questions) for one turn.
 
 One home for "run a turn and pull the text out", imported by the CLI, the
 Streamlit UI, and the evaluation harness - so the message-extraction logic that

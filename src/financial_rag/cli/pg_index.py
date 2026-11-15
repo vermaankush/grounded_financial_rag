@@ -32,7 +32,7 @@ from ..retrieval.pgvector_store import PgVectorStore
 
 
 def _embeddings_for(chunks, data_dir) -> np.ndarray:
-    """Load the normalised embedding matrix from cache, or compute and cache it."""
+    """Get the embedding matrix (each chunk turned into a vector of numbers for similarity search): reuse the on-disk cache if present, otherwise compute it once and save it."""
     signature = embeddings_signature(DEFAULT_EMBED_MODEL, [c.chunk_id for c in chunks])
     cache_path = data_dir / EMBED_CACHE_FILENAME
     cached = load_cached_embeddings(cache_path, signature)
@@ -46,6 +46,11 @@ def _embeddings_for(chunks, data_dir) -> np.ndarray:
 
 
 def main() -> None:
+    """
+    Set up the pgvector table (a Postgres table that stores embedding vectors) and
+    load every corpus chunk plus its embedding into it, so the agent can run dense
+    similarity search in the database. Use --recreate to drop and rebuild first.
+    """
     load_dotenv()
     parser = argparse.ArgumentParser(description="Create + load the pgvector store from the corpus.")
     parser.add_argument("--recreate", action="store_true", help="Drop and rebuild the table first")

@@ -33,6 +33,7 @@ EXAMPLE_QUESTIONS = [
 
 
 def _has_api_key() -> bool:
+    """True if a Gemini/Google API key is set, so the app can show a friendly message instead of crashing when it's missing."""
     return bool(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"))
 
 
@@ -47,6 +48,7 @@ def load_agent():
 
 
 def _verdict_dict(verdict) -> Optional[dict]:
+    """Flatten the faithfulness guardrail result into a plain dict so it can be stored in session state and redrawn on later reruns."""
     if verdict is None:
         return None
     return {"faithful": verdict.faithful, "score": verdict.score, "reason": verdict.reason}

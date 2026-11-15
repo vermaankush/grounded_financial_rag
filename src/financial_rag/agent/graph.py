@@ -1,9 +1,10 @@
 """
-Builds the LangGraph ReAct agent: Gemini + retrieval tools + strict grounding.
+Builds the ReAct agent (an AI that reasons, calls tools, then answers): Gemini
+plus retrieval tools plus strict grounding (answer only from retrieved text).
 
-`build_agent` wires everything together and returns a compiled graph you invoke
-with a standard LangGraph message payload. It also returns the knowledge base so
-the caller can inspect corpus size / loaded companies.
+`build_agent` wires everything together and returns the ready-to-run agent you
+invoke with a standard LangGraph message payload. It also returns the knowledge
+base so the caller can inspect corpus size / loaded companies.
 """
 
 from __future__ import annotations
@@ -29,7 +30,11 @@ from financial_rag.retrieval.reranker import load_reranker
 
 
 def build_knowledge_base(config: AgentConfig) -> FinancialKnowledgeBase:
-    """Load the corpus plus the dense-embedding, reranker and vector-store backends."""
+    """Load the corpus and wire up the optional search helpers.
+
+    Turns on dense embeddings (meaning-based vectors for search), a reranker
+    (reorders results for precision) and the chosen vector store, per `config`.
+    """
     use_pgvector = config.vector_backend == "pgvector"
     # pgvector needs query embeddings, so force embed_fn on when it's selected.
     embed_fn = load_embed_fn() if (config.use_embeddings or use_pgvector) else None

@@ -1,9 +1,10 @@
 """
-Information-retrieval ranking metrics.
+Ranking metrics (numbers that score how good a search result list is).
 
-All functions take a ranked list of retrieved ids (best-first) and a set of
-relevant ids, and return a score in [0, 1]. They are pure and dependency-free so
-they can be unit-tested without a corpus or models.
+Each function is given the ids the search returned, ordered best-first, plus the
+set of ids that are actually relevant, and returns a score between 0 and 1
+(higher is better). The functions are pure and have no dependencies, so they can
+be unit-tested with plain lists, no corpus or models needed.
 """
 
 from __future__ import annotations
@@ -13,13 +14,13 @@ from typing import Iterable, Sequence
 
 
 def hit_at_k(ranked_ids: Sequence[str], relevant_ids: Iterable[str], k: int) -> float:
-    """1.0 if at least one relevant id appears in the top-k, else 0.0."""
+    """Did we find anything useful? Returns 1.0 if any relevant id is in the top k results, else 0.0."""
     relevant = set(relevant_ids)
     return 1.0 if any(rid in relevant for rid in ranked_ids[:k]) else 0.0
 
 
 def recall_at_k(ranked_ids: Sequence[str], relevant_ids: Iterable[str], k: int) -> float:
-    """Fraction of all relevant ids that appear in the top-k."""
+    """How many of the relevant results did we catch? The share of all relevant ids that land in the top k."""
     relevant = set(relevant_ids)
     if not relevant:
         return 0.0
@@ -27,17 +28,8 @@ def recall_at_k(ranked_ids: Sequence[str], relevant_ids: Iterable[str], k: int) 
     return found / len(relevant)
 
 
-def precision_at_k(ranked_ids: Sequence[str], relevant_ids: Iterable[str], k: int) -> float:
-    """Fraction of the top-k that are relevant."""
-    if k <= 0:
-        return 0.0
-    relevant = set(relevant_ids)
-    found = sum(1 for rid in ranked_ids[:k] if rid in relevant)
-    return found / k
-
-
 def reciprocal_rank(ranked_ids: Sequence[str], relevant_ids: Iterable[str]) -> float:
-    """1 / rank of the first relevant id (0.0 if none found)."""
+    """How high was the first good hit? 1/rank of the first relevant id (1.0 at the top, 0.0 if none found). Averaged over many queries this gives MRR (mean reciprocal rank)."""
     relevant = set(relevant_ids)
     for i, rid in enumerate(ranked_ids, start=1):
         if rid in relevant:
@@ -46,7 +38,13 @@ def reciprocal_rank(ranked_ids: Sequence[str], relevant_ids: Iterable[str]) -> f
 
 
 def ndcg_at_k(ranked_ids: Sequence[str], relevant_ids: Iterable[str], k: int) -> float:
-    """Binary-gain normalised discounted cumulative gain over the top-k."""
+    """
+    nDCG@k (quality score that rewards putting good hits near the top).
+
+    Adds up a reward for each relevant id in the top k, shrinking the reward the
+    lower down it sits, then divides by the best score possible so 1.0 means the
+    relevant results are ranked as high as they could be.
+    """
     relevant = set(relevant_ids)
     if not relevant:
         return 0.0

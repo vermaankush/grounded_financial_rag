@@ -25,12 +25,16 @@ class PgVectorStore:
     """Stores chunk embeddings + metadata in Postgres and does cosine ANN search."""
 
     def __init__(self, dsn: str, table: str = TABLE):
+        """Remember how to reach Postgres (`dsn` connection string) and which table to
+        use. Nothing connects yet; each method opens a connection when it runs."""
         if not dsn:
             raise ValueError("PgVectorStore needs a connection string (set DATABASE_URL).")
         self.dsn = dsn
         self.table = table
 
     def _connect(self):
+        """Open a Postgres connection with pgvector registered, so numpy vectors can
+        be sent and received directly as the `vector` column type."""
         import psycopg
         from pgvector.psycopg import register_vector
 
@@ -95,6 +99,7 @@ class PgVectorStore:
         return len(rows)
 
     def count(self) -> int:
+        """Return how many chunk rows are stored in the table."""
         with self._connect() as conn, conn.cursor() as cur:
             cur.execute(f"SELECT count(*) FROM {self.table}")
             return cur.fetchone()[0]

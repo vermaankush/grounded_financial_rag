@@ -1,7 +1,7 @@
 # CODEBASE_REFERENCE.md
 
 > **Purpose:** Living reference for this project. Keep it current whenever code changes. Use it to
-> look up where logic lives before editing. Last synced: **2026-10-31**.
+> look up where logic lives before editing. Last synced: **2026-11-15**.
 
 ---
 
@@ -234,8 +234,8 @@ automatically.
 
 ### Evaluation (`financial_rag.evaluation`) → `finrag-eval`
 
-- **`metrics.py`** — pure ranking metrics: `hit_at_k`, `recall_at_k`, `precision_at_k`,
-  `reciprocal_rank`, `ndcg_at_k`. No deps beyond stdlib → unit-tested in `tests/test_metrics.py`.
+- **`metrics.py`** — pure ranking metrics: `hit_at_k`, `recall_at_k`, `reciprocal_rank`,
+  `ndcg_at_k`. No deps beyond stdlib → unit-tested in `tests/test_metrics.py`.
 - **`dataset.py`** — `EvalQuery` (question, `answerable`, `expected_keywords`, `symbol`) +
   `load_eval_queries()`. `relevant_chunk_ids(chunks)` gives **weak relevance** (chunk relevant if it
   contains every expected keyword) so labels survive re-ingestion. `answerable=False` queries ask for
@@ -289,7 +289,12 @@ sentence-transformers 6.2.0, fastmcp 4.1.4.
 
 ## 7. Status / known notes
 
-**Done in the latest build (faster evals):**
+**Done in the latest build (readability pass):**
+- ✅ Beginner-friendly docstrings added to every module, class, and function across the codebase
+  (domain terms get a short plain-English gloss on first use). `SYSTEM_PROMPT` text left unchanged.
+- ✅ Removed the unused `precision_at_k` metric (dead code). No other logic changed; 17 tests still pass.
+
+**Done in a prior build (faster evals):**
 - ✅ **Ingest tool short-circuits for already-loaded companies** (`agent/tools.py`) — the real
   bottleneck: a small model defensively called `add_company_to_knowledge_base` for a present company,
   which re-fetched + re-parsed its 187-page annual report. Measured: a 4-question agent eval dropped

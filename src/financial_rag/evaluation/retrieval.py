@@ -22,6 +22,7 @@ from .dataset import EvalQuery
 
 @dataclass
 class ConfigScores:
+    """The average metric scores for one search setup (e.g. "BM25 only"), used to compare setups side by side."""
     name: str
     scores: dict[str, float]
 
@@ -48,6 +49,7 @@ def _score_config(
     k: int,
     candidate_k: int,
 ) -> ConfigScores:
+    """Run every answerable question through one search setup and average its ranking metrics. Questions with no matching chunk in the corpus are skipped so they don't drag the averages down."""
     agg = {f"Hit@{k}": 0.0, f"Recall@{k}": 0.0, "MRR": 0.0, f"nDCG@{k}": 0.0}
     counted = 0
     for q in queries:

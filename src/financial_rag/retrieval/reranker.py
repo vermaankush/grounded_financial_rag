@@ -25,6 +25,7 @@ class Reranker:
     """Wraps a SentenceTransformers CrossEncoder for query-chunk reranking."""
 
     def __init__(self, model_name: str = DEFAULT_RERANK_MODEL):
+        """Load the named cross-encoder model so later `rerank` calls can score pairs."""
         from sentence_transformers import CrossEncoder  # local import: heavy
 
         self.model_name = model_name

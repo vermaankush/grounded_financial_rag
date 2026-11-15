@@ -1,9 +1,11 @@
 """
-LangGraph agent layer: turns the RAG knowledge base into a conversational,
-citation-grounded financial analyst powered by Google Gemini.
+Agent layer (the AI that answers questions): turns the RAG knowledge base
+(a searchable store of filing text) into a conversational financial analyst
+that cites its sources, powered by Google Gemini and LangGraph (a library for
+building multi-step AI workflows).
 
 Public entry points:
-    build_agent(...)   -> a compiled LangGraph agent with retrieval tools
+    build_agent(...)   -> a ready-to-run agent wired to its retrieval tools
     AgentConfig        -> runtime settings (model, data dir, embeddings, top_k)
 """
 

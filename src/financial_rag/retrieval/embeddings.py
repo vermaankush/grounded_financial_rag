@@ -28,6 +28,7 @@ def load_embed_fn(model_name: str = DEFAULT_EMBED_MODEL) -> Callable[[list[str]]
     model = SentenceTransformer(model_name)
 
     def embed_fn(texts: list[str]) -> list[list[float]]:
+        """Turn a batch of texts into a batch of normalised embedding vectors."""
         if not texts:
             return []
         return model.encode(texts, normalize_embeddings=True).tolist()

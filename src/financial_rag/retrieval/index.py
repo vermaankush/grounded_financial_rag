@@ -1,3 +1,13 @@
+"""
+In-memory hybrid retriever: find the chunks most relevant to a question.
+
+Two search methods are combined here. BM25 (keyword-overlap scoring) rewards chunks
+that share the query's exact words, tuned for financial text (fiscal years, percents,
+currency). Dense embeddings (meaning-based vectors) catch chunks that mean the same
+thing in different words. Their two rankings are merged with RRF (Reciprocal Rank
+Fusion, a vote-by-rank blend) so neither method dominates.
+"""
+
 import math
 import re
 from collections import Counter, defaultdict
@@ -12,7 +22,8 @@ from .embeddings import embeddings_signature, load_cached_embeddings, save_cache
 
 
 def _normalize_rows(mat: np.ndarray) -> np.ndarray:
-    """L2-normalise each row so cosine similarity reduces to a dot product."""
+    """Scale each row vector to length 1. This lets us compare two vectors with a
+    simple dot product and get their cosine similarity (a 0-to-1 'how alike' score)."""
     norms = np.linalg.norm(mat, axis=1, keepdims=True)
     norms[norms == 0] = 1.0
     return mat / norms
@@ -71,6 +82,9 @@ class BM25Index:
         b: float = 0.65,
         header_boost: float = 1.5,
     ):
+        """Pre-compute everything BM25 needs so each later search is fast: per-chunk
+        word counts for body and header, each chunk's length, and every word's IDF
+        (inverse document frequency, a rarer-word-counts-more weight)."""
         self.chunks = chunks
         self.k1 = k1
         self.b = b
@@ -176,6 +190,10 @@ class FinancialRetriever:
         embed_model_id: str = "",
         vector_store=None,
     ):
+        """Build the BM25 index and, when an `embed_fn` is given, prepare dense search.
+        For the in-memory backend it embeds every chunk into one matrix (reusing a
+        cache when it can); with a `vector_store` those vectors already live in
+        Postgres, so only the query gets embedded at search time."""
         self.chunks = chunks
         self.bm25 = BM25Index(chunks)
         self.embed_fn = embed_fn
@@ -204,6 +222,10 @@ class FinancialRetriever:
         return matrix
 
     def _dense_search(self, query: str, top_k: int) -> list[tuple[float, Chunk]]:
+        """Embed the query and return the `top_k` chunks whose vectors are most alike.
+        Uses the Postgres ANN (approximate nearest-neighbour, fast close-match search)
+        index when a vector store is set, otherwise one matmul over the in-memory
+        matrix. Scores are cosine similarity, higher = more relevant."""
         if self.embed_fn is None:
             return []
         q = np.asarray(self.embed_fn([query])[0], dtype=np.float32)

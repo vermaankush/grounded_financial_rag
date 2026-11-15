@@ -1,3 +1,8 @@
+"""Split cleaned passages into chunks (small, searchable pieces of text) sized for
+a search index. Each chunk carries a header and a citation (where the text came
+from) so answers can point back to the exact source, and exact duplicates are
+dropped."""
+
 import hashlib
 import re
 
@@ -16,7 +21,10 @@ MIN_CHUNK_WORDS = 15
 
 
 def _units(text: str, max_words: int) -> list[tuple[str, bool]]:
-    """Split into (sentence_or_row, starts_new_paragraph) units no longer than max_words."""
+    """Break text into small building blocks for packing: each paragraph is split
+    into sentences (or table rows), and any over `max_words` is cut into word-sized
+    pieces. Each unit records whether it begins a new paragraph so spacing can be
+    restored later."""
     units = []
     for para in filter(None, (p.strip() for p in text.split("\n"))):
         first = True
@@ -29,7 +37,12 @@ def _units(text: str, max_words: int) -> list[tuple[str, bool]]:
 
 
 def _pack(units: list[tuple[str, bool]], max_words: int, overlap_words: int) -> list[str]:
+    """Greedily group units into chunks of up to `max_words` words. When a chunk
+    fills up, the next one repeats the last `overlap_words` words of text (overlap,
+    so a fact split across the boundary still appears whole in one chunk)."""
     def join(parts):
+        """Stitch a chunk's units back into one string, using newlines where a new
+        paragraph began and spaces otherwise."""
         return "".join((("\n" if new_para else " ") if i else "") + t for i, (t, new_para) in enumerate(parts))
 
     chunks, current, count = [], [], 0
@@ -53,6 +66,9 @@ def _pack(units: list[tuple[str, bool]], max_words: int, overlap_words: int) -> 
 
 
 def _citation(meta: dict) -> str:
+    """Build a human-readable source reference (citation) for a chunk from its
+    metadata: annual reports cite company, title, section and page with a deep link
+    to that page; other filings cite company, title and filing date."""
     if meta["doc_type"] == "annual_report":
         return (f"{meta['company']}, {meta['title']}, {meta['section']}, page {meta['page']} "
                 f"- {meta['source_url']}#page={meta['page']}")
@@ -60,6 +76,10 @@ def _citation(meta: dict) -> str:
 
 
 def chunk_passages(passages: list[Passage], max_words: int = 250, overlap_words: int = 40) -> list[Chunk]:
+    """Main entry point: turn passages into finished Chunk objects. Each passage is
+    split and packed into overlapping chunks; tiny chunks and exact duplicates
+    (repeated tables/disclosures) are dropped. Every chunk gets a context header,
+    a stable id, and a citation pointing back to its source."""
     chunks, seen = [], set()
     for p in passages:
         m = p.meta

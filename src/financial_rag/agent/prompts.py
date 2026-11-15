@@ -1,8 +1,9 @@
 """
-System prompt for the financial RAG agent.
+System prompt (the standing instructions the AI reads before every answer) for
+the financial RAG agent.
 
 Two goals pull in tension and the prompt balances them:
-  - Grounding: answer only from retrieved filings, no hallucinated figures.
+  - Grounding (answer only from retrieved filings, no made-up figures).
   - Usefulness: a concise, well-formatted, stakeholder-ready answer.
 
 Citations are intentionally NOT written inline - the interface lists the sources

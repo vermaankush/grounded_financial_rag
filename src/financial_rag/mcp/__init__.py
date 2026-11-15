@@ -1,1 +1,1 @@
-"""Model Context Protocol server exposing the knowledge base as standardized tools."""
+"""MCP (Model Context Protocol, a standard way to give AI tools) server exposing the knowledge base as tools."""

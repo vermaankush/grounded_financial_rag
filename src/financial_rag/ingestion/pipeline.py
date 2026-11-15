@@ -1,3 +1,7 @@
+"""Tie the whole ingestion flow together: fetch a company's filings from NSE, run
+them through the PDF and XBRL parsers into passages, chunk them, and save the
+results to a chunks.jsonl file that the rest of the system reads from."""
+
 import json
 from dataclasses import asdict
 from pathlib import Path
@@ -19,10 +23,15 @@ DEFAULT_DATA_DIR = Path("data")
 
 
 def _to_int(value) -> int:
+    """Safely convert a value to an int, returning 0 if it isn't a plain number.
+    Used to sort reports by year without crashing on missing/odd values."""
     return int(value) if str(value).isdigit() else 0
 
 
 def annual_report_passages(client: NSEClient, symbol: str, max_reports: int) -> list[Passage]:
+    """Download a company's most recent annual reports, extract their financially
+    relevant pages, and return them as Passage objects (a block of text plus its
+    source metadata). Only the newest `max_reports` reports are fetched."""
     reports = [r for r in client.annual_reports(symbol) if str(r.get("fileName", "")).startswith("https")]
     reports.sort(key=lambda r: _to_int(r.get("toYr")), reverse=True)
     passages = []
@@ -45,6 +54,10 @@ def annual_report_passages(client: NSEClient, symbol: str, max_reports: int) -> 
 
 
 def financial_results_passages(client: NSEClient, symbol: str, max_filings: int) -> list[Passage]:
+    """Download a company's recent quarterly results (XBRL filings), extract the
+    headline numbers for each reporting period, and turn them into readable
+    Passage objects. Skips filings that fail to download or parse, and avoids
+    writing the year-to-date period twice when it equals the current quarter."""
     filings = [f for f in client.financial_results(symbol) if str(f.get("xbrl", "")).startswith("https")]
     passages = []
     for filing in filings[:max_filings]:
@@ -87,6 +100,9 @@ def financial_results_passages(client: NSEClient, symbol: str, max_filings: int)
 # --------------------------------------------------------------------------- #
 
 def build_corpus(symbols: list[str], out_dir: Path, max_reports: int, max_filings: int) -> list[Chunk]:
+    """Build the whole corpus from scratch for a list of companies: fetch annual
+    reports and financial results for each, chunk everything, and write the chunks
+    to `out_dir/chunks.jsonl` (overwriting any existing file). Returns the chunks."""
     client = NSEClient(cache_dir=out_dir / "raw")
     passages: list[Passage] = []
     for symbol in (s.upper() for s in symbols):
@@ -107,6 +123,8 @@ def build_corpus(symbols: list[str], out_dir: Path, max_reports: int, max_filing
 
 
 def load_chunks(out_dir: Path) -> list[Chunk]:
+    """Read a previously saved chunks.jsonl file back into a list of Chunk objects,
+    one per non-blank line."""
     with (out_dir / "chunks.jsonl").open(encoding="utf-8") as fh:
         return [Chunk(**json.loads(line)) for line in fh if line.strip()]
 
@@ -120,10 +138,9 @@ def ingest_company_symbol(
     max_reports: int = 1,
     max_filings: int = 4,
 ) -> list[Chunk]:
-    """
-    Fetches, extracts, and appends new company chunks to chunks.jsonl.
-    Skips duplicate chunks if already present in the corpus.
-    """
+    """Add one company to the corpus without rebuilding everything: fetch and chunk
+    its filings, then append only the chunks not already in chunks.jsonl (matched by
+    chunk id) so the file grows instead of being rewritten. Returns the new chunks."""
     client = NSEClient(cache_dir=out_dir / "raw")
     passages: list[Passage] = []
     sym = symbol.strip().upper()

@@ -25,6 +25,11 @@ from financial_rag.knowledge_base import FinancialKnowledgeBase
 
 
 def main() -> None:
+    """
+    Build the searchable corpus: read command-line options, fetch and chunk the
+    chosen companies' NSE filings (unless --skip-fetch), and, if a --query is
+    given, print the top retrieval hits so you can sanity-check the search.
+    """
     load_dotenv()
     parser = argparse.ArgumentParser(description="Build a cited RAG corpus from NSE financial data.")
     parser.add_argument("--symbols", nargs="+", default=["RELIANCE"])

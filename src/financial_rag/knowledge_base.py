@@ -49,6 +49,12 @@ class FinancialKnowledgeBase:
         vector_store=None,
         chunks_from_store: bool = False,
     ):
+        """Wire up the corpus location and retrieval options, then load everything.
+
+        Settings here choose the dense-search backend (in-memory numpy vs. a
+        `vector_store` Postgres store), whether a reranker (cross-encoder re-scorer)
+        runs, and how big the first-stage candidate pool is. `reload()` at the end
+        reads the chunks and builds the retriever so the object is query-ready."""
         self.data_dir = Path(data_dir)
         self.embed_fn = embed_fn
         self.reranker = reranker
@@ -119,10 +125,12 @@ class FinancialKnowledgeBase:
 
     @property
     def size(self) -> int:
+        """Number of chunks currently loaded in the corpus."""
         return len(self.chunks)
 
     @property
     def is_empty(self) -> bool:
+        """True when there are no chunks to search (nothing has been ingested yet)."""
         return not self.chunks
 
     def companies(self) -> list[str]:

@@ -17,6 +17,11 @@ from financial_rag.ingestion.pipeline import DEFAULT_DATA_DIR
 
 
 def _env_bool(name: str, default: bool) -> bool:
+    """Read an on/off setting from an environment variable.
+
+    Returns ``default`` when the variable is unset; otherwise "0", "false",
+    "no", "off" or empty count as False and anything else counts as True.
+    """
     raw = os.getenv(name)
     if raw is None:
         return default
@@ -24,6 +29,10 @@ def _env_bool(name: str, default: bool) -> bool:
 
 
 def _gemini_api_key() -> Optional[str]:
+    """Find the Google Gemini API key, accepting either common variable name.
+
+    Returns None if neither is set.
+    """
     # Accept either name; GEMINI_API_KEY is what the .env documents, GOOGLE_API_KEY
     # is what the underlying library also reads.
     return os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
@@ -31,6 +40,12 @@ def _gemini_api_key() -> Optional[str]:
 
 @dataclass
 class AgentConfig:
+    """Every tunable setting for the agent (the AI that answers the questions) in one place.
+
+    Each field has a sensible default and can be overridden by an environment
+    variable, so this dataclass is the single answer to "what can I change?".
+    """
+
     # --- LLM (Google Gemini) -------------------------------------------------
     # Gemini model id. Swap via AGENT_MODEL, e.g. gemini-2.5-pro (stronger) or
     # gemini-2.0-flash (cheaper/faster).

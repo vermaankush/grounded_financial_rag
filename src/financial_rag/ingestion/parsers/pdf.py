@@ -1,3 +1,8 @@
+"""Turn an annual-report PDF into clean, financially relevant text. It pulls text
+out of each page, strips noise (page numbers, repeated headers/footers), labels
+which report section a page belongs to, and keeps only the pages that are actually
+about the company's finances."""
+
 import re
 import unicodedata
 import zipfile
@@ -55,6 +60,9 @@ MIN_FIN_DENSITY = 0.025
 
 
 def _normalise(text: str) -> str:
+    """Tidy raw page text: standardise odd characters, rejoin words split by a
+    hyphen at a line break, restore the rupee sign (₹) that some PDF fonts mangle
+    into letters, and squeeze runs of spaces/tabs down to one."""
     text = unicodedata.normalize("NFKC", text)
     text = re.sub(r"(\w)-\n(\w)", r"\1\2", text)  # re-join hyphenated line breaks
     # Some report fonts map the ₹ glyph to "H"/"J"/"" (e.g. "H 95,754 crore", "(J Crore)").
@@ -63,6 +71,9 @@ def _normalise(text: str) -> str:
 
 
 def _pdf_bytes(blob: bytes) -> bytes:
+    """Return the PDF bytes from a download. Some NSE reports arrive as a .zip
+    archive instead of a plain PDF, so this unzips those and hands back the
+    largest PDF inside (the full report, not a cover page)."""
     # Some NSE annual reports are published as .zip archives.
     if blob[:2] != b"PK":
         return blob
@@ -74,6 +85,9 @@ def _pdf_bytes(blob: bytes) -> bytes:
 
 
 def extract_pdf_pages(pdf_bytes: bytes) -> list[str]:
+    """Read a PDF and return the text of every page as a list, one string per page.
+    Pages that fail to parse (malformed PDFs are common) become empty strings so
+    page numbering stays correct."""
     pages = []
     for page in PdfReader(io.BytesIO(pdf_bytes)).pages:
         try:
@@ -84,7 +98,9 @@ def extract_pdf_pages(pdf_bytes: bytes) -> list[str]:
 
 
 def find_repeated_lines(pages: list[str], min_ratio: float = 0.2) -> set[str]:
-    """Lines appearing on many pages are running headers/footers."""
+    """Find lines that show up on many pages, since those are almost always running
+    headers/footers (the same text repeated at the top/bottom of each page) rather
+    than real content. Returns them so later cleaning can drop them."""
     counts = Counter()
     for page in pages:
         counts.update({ln.strip().lower() for ln in page.splitlines() if len(ln.strip()) >= 8})
@@ -93,6 +109,9 @@ def find_repeated_lines(pages: list[str], min_ratio: float = 0.2) -> set[str]:
 
 
 def detect_section(page: str) -> str | None:
+    """Guess which report section a page starts (e.g. "Board's Report") by matching
+    known heading patterns near the top of the page. Returns the earliest-matching
+    section name, or None if the page has no recognisable heading."""
     head = page[:400]
     best = None
     for name, pattern in SECTION_PATTERNS:
@@ -103,6 +122,9 @@ def detect_section(page: str) -> str | None:
 
 
 def clean_page(page: str, repeated: set[str]) -> str:
+    """Clean one page's text: drop page-number lines, web/noise lines, repeated
+    headers/footers and duplicate lines, then re-flow prose that the PDF split
+    across several lines while leaving number-filled table rows on their own line."""
     lines: list[str] = []
     for raw in page.splitlines():
         s = raw.strip()
@@ -120,7 +142,12 @@ def clean_page(page: str, repeated: set[str]) -> str:
 
 
 def extract_relevant_pages(raw_pages: list[str]) -> list[tuple[int, str, str]]:
-    """Return (page_no, section, cleaned_text) for financially relevant pages only."""
+    """Main entry point: take every raw page of a report and keep only the ones
+    worth indexing. It cleans each page, tracks what section it's in, skips boring
+    sections (legal notices, governance, etc.), and keeps pages that are either a
+    core financial section or dense with money-related terms.
+
+    Returns a (page_no, section, cleaned_text) tuple for each page kept."""
     pages = [_normalise(p) for p in raw_pages]
     repeated = find_repeated_lines(pages)
     kept, section = [], "Front Matter"

@@ -1,5 +1,6 @@
 """
-MCP server exposing the financial RAG pipeline as standardized tools.
+MCP (Model Context Protocol, a standard way to give AI tools) server that exposes
+the financial RAG pipeline as tools any MCP client can call.
 
 Transport: stdio by default (for Claude Desktop, Cursor, and CLI agents).
 

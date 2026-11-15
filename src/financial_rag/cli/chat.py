@@ -21,6 +21,7 @@ from dotenv import load_dotenv
 
 
 def _print_banner(kb) -> None:
+    """Print the welcome header: what the tool is, how big the corpus is, and the available commands."""
     companies = kb.companies()
     print("=" * 70)
     print("  Financial RAG Agent  -  citation-backed financial Q&A (Gemini)")
@@ -34,6 +35,12 @@ def _print_banner(kb) -> None:
 
 
 def main() -> None:
+    """
+    Run the interactive chat loop: start the agent (an LLM that can call retrieval
+    tools), then read questions, print cited answers, and handle /commands until
+    the user exits. Optionally runs a faithfulness check (does the answer match its
+    sources) on each reply.
+    """
     load_dotenv()  # pulls GEMINI_API_KEY and RAG_* / AGENT_* overrides from .env
 
     try:

@@ -25,6 +25,9 @@ DEFAULT_EVAL_PATH = DEFAULT_DATA_DIR / "eval" / "questions.jsonl"
 
 @dataclass
 class EvalQuery:
+    """One test question for the eval, with the keywords a correct answer should
+    mention and whether the corpus can actually answer it (answerable=False means
+    the right move is to abstain, i.e. decline to answer)."""
     id: str
     question: str
     answerable: bool

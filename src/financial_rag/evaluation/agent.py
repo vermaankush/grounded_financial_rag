@@ -28,6 +28,7 @@ from .dataset import EvalQuery
 
 @dataclass
 class AgentGrade:
+    """The report card for the agent's answer to a single question: what it said and whether it was grounded, on-topic, abstained, and ultimately correct."""
     id: str
     answerable: bool
     answer: str
@@ -40,11 +41,14 @@ class AgentGrade:
 
 @dataclass
 class AgentSummary:
+    """The overall scoreboard across all graded questions: how many were run and the averaged metrics."""
     n: int
     metrics: dict[str, float] = field(default_factory=dict)
 
 
 def _grade(query: EvalQuery, answer: str, grounded: bool) -> AgentGrade:
+    """Score one answer. For answerable questions "correct" means it used sources and
+    mentioned the expected fact; for unanswerable ones "correct" means it declined (abstained)."""
     low = answer.lower()
     abstained = is_abstention(answer)
     keyword_hit = any(kw.lower() in low for kw in query.expected_keywords)
@@ -73,6 +77,12 @@ def run_agent_eval(
     agent=None,
     max_workers: int = 4,
 ) -> tuple[list[AgentGrade], AgentSummary]:
+    """
+    Run every question through the live agent, grade each answer, and return the
+    per-question grades plus the averaged summary. Questions run concurrently
+    (they're independent and mostly waiting on the LLM); set --judge to also ask
+    an LLM judge to score faithfulness (how well the answer sticks to its sources).
+    """
     config = config or AgentConfig()
     if agent is None:
         agent, _ = build_agent(config)
@@ -101,6 +111,8 @@ def run_agent_eval(
 
 
 def _summarize(grades: list[AgentGrade]) -> AgentSummary:
+    """Turn the list of per-question grades into averaged metrics (overall accuracy,
+    retrieval and keyword rates, abstention accuracy, hallucination rate, and mean judge score)."""
     answerable = [g for g in grades if g.answerable]
     unanswerable = [g for g in grades if not g.answerable]
 
@@ -123,6 +135,7 @@ def _summarize(grades: list[AgentGrade]) -> AgentSummary:
 
 
 def format_summary(summary: AgentSummary) -> str:
+    """Render the summary metrics as a simple aligned block of text for the console."""
     lines = [f"Agent evaluation over {summary.n} questions:"]
     for name, value in summary.metrics.items():
         lines.append(f"  {name:<24} {value:.3f}")

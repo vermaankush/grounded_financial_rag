@@ -1,9 +1,10 @@
 """
-LangChain tools that expose the FinancialKnowledgeBase to the agent.
+Tools (actions the AI can call) that expose the FinancialKnowledgeBase to the agent.
 
 Each tool closes over a single `FinancialKnowledgeBase` instance (built once at
-startup) so retrieval and ingestion share one in-memory corpus + index. Tool
-docstrings double as the descriptions the LLM sees - keep them accurate.
+startup) so searching and ingesting (loading new filings) share one in-memory
+corpus and index. Tool docstrings double as the descriptions the LLM reads to
+decide when to call each one - keep them accurate.
 """
 
 from __future__ import annotations
@@ -30,7 +31,11 @@ def _short_source(meta: dict, passage_no: int) -> str:
 
 
 def build_tools(kb: FinancialKnowledgeBase, top_k: int) -> list:
-    """Create the agent's tool list bound to `kb`."""
+    """Create the agent's list of tools, all bound to this one knowledge base `kb`.
+
+    `top_k` is how many passages a search returns. Returns the tool objects the
+    agent can call.
+    """
 
     @tool
     def retrieve_financial_context(

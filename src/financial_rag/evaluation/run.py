@@ -19,6 +19,7 @@ from .dataset import DEFAULT_EVAL_PATH, load_eval_queries
 
 
 def _run_retrieval(args, queries) -> None:
+    """Load the corpus, score the three search setups (BM25, hybrid, hybrid+reranker), and print the results table. No API key needed."""
     from ..knowledge_base import EMBED_CACHE_FILENAME
     from ..retrieval.embeddings import DEFAULT_EMBED_MODEL, load_embed_fn
     from .retrieval import evaluate_retrieval, format_table
@@ -48,6 +49,7 @@ def _run_retrieval(args, queries) -> None:
 
 
 def _run_agent(args, queries) -> None:
+    """Run every question through the live agent, print a PASS/FAIL line per question, and print the averaged summary. Needs a Gemini API key."""
     from ..agent.config import AgentConfig
     from .agent import format_summary, run_agent_eval
 
@@ -73,6 +75,7 @@ def _run_agent(args, queries) -> None:
 
 
 def main() -> None:
+    """Entry point for `finrag-eval`: parse options, load the question set, and run the retrieval eval, the agent eval, or both depending on --mode."""
     load_dotenv()
     parser = argparse.ArgumentParser(description="Offline evaluation for the financial RAG system.")
     parser.add_argument("--mode", choices=["retrieval", "agent", "all"], default="retrieval")
