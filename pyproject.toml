@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "financial-rag"
+version = "0.1.0"
+description = "Citation-grounded financial Q&A agent over NSE India filings (LangGraph + Gemini)."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+keywords = ["rag", "finance", "nse", "langgraph", "gemini", "agent", "citations"]
+
+dependencies = [
+    # ingestion + retrieval
+    "requests",
+    "pypdf",
+    "defusedxml",
+    "numpy",
+    "sentence-transformers",
+    # agent (LangChain / LangGraph + Google Gemini)
+    "langchain",
+    "langchain-core",
+    "langchain-google-genai",
+    "langgraph",
+    "python-dotenv",
+    # MCP server
+    "fastmcp",
+    # optional pgvector backend
+    "psycopg[binary]",
+    "pgvector",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+ui = ["streamlit"]
+
+[project.scripts]
+finrag-chat = "financial_rag.cli.chat:main"
+finrag-ingest = "financial_rag.cli.ingest:main"
+finrag-mcp = "financial_rag.mcp.server:main"
+finrag-eval = "financial_rag.evaluation.run:main"
+finrag-index-pg = "financial_rag.cli.pg_index:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
