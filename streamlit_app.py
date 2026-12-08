@@ -54,14 +54,20 @@ def _verdict_dict(verdict) -> Optional[dict]:
     return {"faithful": verdict.faithful, "score": verdict.score, "reason": verdict.reason}
 
 
-def _render_verdict(v: Optional[dict]) -> None:
-    """Show the faithfulness guardrail result (skip when there's nothing to verify)."""
+def _render_verdict(v: Optional[dict], n_sources: int = 0) -> None:
+    """Show the faithfulness guardrail result (skip when there's nothing to verify).
+
+    The score is the LLM judge's 1-5 faithfulness rating (5 = every claim backed by
+    the retrieved context), shown alongside how many sources the answer drew on - so
+    it reads as "faithfulness 5/5", never as a count of sources.
+    """
     if not v or v.get("score") is None:
         return
+    src = f"{n_sources} source{'' if n_sources == 1 else 's'}"
     if v["faithful"]:
-        st.success(f"✓ Verified against sources ({v['score']}/5)")
+        st.success(f"✓ Verified against {src} · faithfulness score {v['score']}/5")
     else:
-        st.warning(f"⚠ Unverified ({v['score']}/5): {v.get('reason', '')}")
+        st.warning(f"⚠ Not fully supported by {src} · faithfulness score {v['score']}/5: {v.get('reason', '')}")
 
 
 def _render_sources(sources: list[dict]) -> None:
@@ -178,7 +184,7 @@ for msg in st.session_state.messages:
         if msg["role"] == "assistant":
             if msg.get("meta"):
                 st.caption(msg["meta"])
-            _render_verdict(msg.get("verdict"))
+            _render_verdict(msg.get("verdict"), len(msg.get("sources", [])))
             _render_sources(msg.get("sources", []))
 
 # Example-question buttons (only before the first turn)
@@ -213,7 +219,7 @@ if prompt:
         meta = f"⏱ {elapsed:.1f}s total · {kb.retrieval_seconds * 1000:.0f} ms retrieval"
         st.markdown(answer)
         st.caption(meta)
-        _render_verdict(_verdict_dict(verdict))
+        _render_verdict(_verdict_dict(verdict), len(sources))
         _render_sources(sources)
 
     st.session_state.messages.append(

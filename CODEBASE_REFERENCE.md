@@ -1,7 +1,7 @@
 # CODEBASE_REFERENCE.md
 
 > **Purpose:** Living reference for this project. Keep it current whenever code changes. Use it to
-> look up where logic lives before editing. Last synced: **2026-11-15**.
+> look up where logic lives before editing. Last synced: **2026-12-02**.
 
 ---
 
@@ -35,6 +35,7 @@ financial-rag/                    (repo root)
 ├── CODEBASE_REFERENCE.md         # <-- this file
 ├── data/
 │   ├── chunks.jsonl              # prebuilt corpus (RELIANCE + TCS) — committed
+│   ├── facts.jsonl               # structured numeric facts from XBRL — committed, re-derivable
 │   ├── eval/questions.jsonl      # labelled evaluation dataset — committed
 │   └── raw/                      # NSE download cache — gitignored (re-fetchable)
 ├── tests/
@@ -43,19 +44,23 @@ financial-rag/                    (repo root)
 └── src/
     └── financial_rag/
         ├── __init__.py           # __version__
-        ├── models.py             # Passage, Chunk dataclasses
-        ├── knowledge_base.py     # FinancialKnowledgeBase facade ⭐ (two-stage retrieve)
+        ├── models.py             # Passage, Chunk, FinancialFact dataclasses
+        ├── knowledge_base.py     # FinancialKnowledgeBase facade ⭐ (two-stage retrieve + fact store)
         ├── agent/                # THE PRODUCT (LangGraph + Gemini)
         │   ├── __init__.py       # exports AgentConfig, build_agent, build_knowledge_base
         │   ├── config.py         # AgentConfig — env-driven settings
         │   ├── prompts.py        # SYSTEM_PROMPT (strict grounding, stakeholder formatting, no inline cites)
-        │   ├── tools.py          # build_tools() + _short_source() passage label
+        │   ├── tools.py          # build_tools(): retrieve (multi-symbol) + lookup_financial_metric + ingest
         │   ├── graph.py          # build_agent() / build_knowledge_base() / build_llm()
         │   ├── session.py        # message_text() + answer_and_sources() (shared by CLI/UI/eval)
         │   └── guardrail.py      # faithfulness guardrail: check_faithfulness(), is_abstention()
-        ├── retrieval/            # two-stage: hybrid recall -> cross-encoder rerank
-        │   ├── __init__.py       # exports BM25Index, FinancialRetriever, Reranker, PgVectorStore
-        │   ├── index.py          # tokenizer, BM25Index, FinancialRetriever (numpy or pgvector dense + RRF)
+        ├── retrieval/            # two-stage: hybrid recall -> cross-encoder rerank (+ numeric facts)
+        │   ├── __init__.py       # exports BM25Index, FinancialRetriever, Reranker, PgVectorStore, facts/query
+        │   ├── index.py          # tokenizer, BM25Index, FinancialRetriever (numpy or pgvector dense + RRF);
+        │   │                     #   query expansion on BM25 + numeric_density() table boost
+        │   ├── query.py          # query understanding: expand_query, detect_symbols, is_comparison,
+        │   │                     #   numeric_intent, ConversationContext (follow-up rewrite)
+        │   ├── facts.py          # FinancialFactStore + canonical_metric + extract_facts_from_chunks
         │   ├── embeddings.py     # load_embed_fn() + embedding cache
         │   ├── reranker.py       # Reranker (CrossEncoder) + load_reranker()
         │   └── pgvector_store.py # PgVectorStore — optional Postgres/pgvector dense backend
@@ -127,12 +132,20 @@ the sources separately), or says "not found in the filings".
   basis faithfully, abstain when not found, never use outside knowledge) **plus stakeholder
   formatting** (lead with the bolded headline figure, then 1–3 lines/bullets, concise but explained).
   Explicitly tells the agent **not** to write citations inline — the UI/CLI list sources separately.
-- **`tools.py` — `build_tools(kb, top_k)`** — two LangChain `@tool`s closing over one KB:
-  `retrieve_financial_context(query, symbol?, period?, section?)` and
-  `add_company_to_knowledge_base(symbol, max_annual_reports, max_quarterly_filings)` — which
-  **short-circuits when the company is already loaded** (`sym in kb.companies()`), avoiding an
-  expensive redundant re-fetch/re-parse (a small model often calls it defensively). Each retrieved
-  passage is labelled with a short source via `_short_source(meta, passage_no)` —
+- **`tools.py` — `build_tools(kb, top_k, convo=None)`** — three LangChain `@tool`s closing over one KB:
+  - `retrieve_financial_context(query, symbol?, symbols?, period?, section?)` — hybrid text search.
+    Accepts **multiple `symbols`** (list or comma string via `_as_symbol_list`): with >1 it retrieves
+    per ticker and returns `=== SYM ===`-labelled blocks for comparison. When a `convo`
+    (`ConversationContext`) is passed and the query names no company, it rewrites terse follow-ups
+    via `convo.resolve(...)`; it also records this turn's symbol(s)+canonical metric into `convo`.
+  - `lookup_financial_metric(metric, symbols?, symbol?, period?)` — **exact numbers** from the fact
+    store (`kb.facts`). ≥2 symbols → `kb.compare_metric` (consistent basis, latest period); else
+    `kb.lookup_metric` (latest unless `period`). Returns a compact `SYM — metric: value (period
+    basis)` list, or a helpful "available metrics/companies" message; tells the model to fall back to
+    text search if not found.
+  - `add_company_to_knowledge_base(...)` — **short-circuits when already loaded** (`sym in
+    kb.companies()`), avoiding a redundant re-fetch/re-parse (a small model often calls it defensively).
+  Each retrieved passage is labelled with a short source via `_short_source(meta, passage_no)` —
   `file name, p.<page>, passage <n>` — as context for the model (it does not cite inline).
 - **`session.py`** — `message_text(message)` (flattens LangChain content blocks to text) and
   `answer_and_sources(agent, question, thread_id) -> (answer, source_blocks)`. Single home for the
@@ -165,7 +178,10 @@ accumulates `retrieval_seconds` and the deduped `last_sources` ({filename, url, 
 `begin_turn()` before a turn to reset both, so a caller can report retrieval time and list the turn's
 sources separately from the answer. Embeddings are cached to `data/.embeddings.npz` (gitignored); pass
 `embed_cache=False` to disable. The cache is keyed by model + chunk ids, so a new ingest rebuilds it
-automatically.
+automatically. `reload()` also builds `self.facts` (a `FinancialFactStore`) via `_load_facts()` —
+`facts.jsonl` if present, else derived from the loaded chunks. `lookup_metric(metric?, symbols?,
+period?, latest_only?)` and `compare_metric(metric, symbols, period?)` wrap the store and record
+fact sources into `last_sources` (so the UI/CLI list them like retrieved passages).
 
 ### Retrieval (`financial_rag.retrieval`) — two-stage
 
@@ -174,7 +190,11 @@ automatically.
   `FinancialRetriever` (BM25 + dense fused via RRF `rrf_k=60`, ×1.25 section boost, pure-BM25
   fallback). **Dense search is vectorized with numpy**: embeddings are stored as one L2-normalised
   matrix and scored in a single matmul (`_normalize_rows`, `_dense_search`), so cosine holds for
-  any embedder.
+  any embedder. `retrieve` now also (a) runs the BM25 query through `expand_query` (query.py) for
+  recall, and (b) when `numeric_intent(query)`, multiplies the RRF score of **table-dense chunks**
+  (precomputed `numeric_density` ≥ `NUMERIC_DENSITY_THRESHOLD`=0.3) by `NUMERIC_BOOST`=1.3 so
+  financial-statement rows outrank surrounding prose for figure questions. `numeric_density(text)` is
+  module-level and computed per chunk at index-build time (works on the existing corpus, no re-ingest).
 - **`embeddings.py`** — `load_embed_fn(model_name="BAAI/bge-small-en-v1.5")` → `embed_fn(texts)`
   (L2-normalized). Heavy import is local so BM25-only callers pay nothing. Also the **embedding
   cache**: `embeddings_signature(model_id, chunk_ids)` (SHA1 over model + ordered chunk ids),
@@ -192,6 +212,25 @@ automatically.
   (default `cross-encoder/ms-marco-MiniLM-L-6-v2`); `rerank(query, candidates, top_k)` scores
   (query, chunk-body) pairs and reorders, keeping the best `top_k`. `load_reranker()` factory
   mirrors `load_embed_fn` (lazy heavy import).
+- **`query.py`** — **query understanding** (pure, deterministic, no LLM/network). `expand_query`
+  appends the canonical term behind a financial abbreviation (`FINANCIAL_SYNONYMS`: PBT→profit
+  before tax, EPS, capex, YoY, topline→revenue from operations, …) — applied to the **BM25** side in
+  `FinancialRetriever.retrieve` (dense keeps the natural query). `detect_symbols(query, known)` finds
+  tickers/company-name heads in order; `is_comparison` (≥2 symbols or a compare keyword);
+  `numeric_intent(query)` (does the query want a figure → table boost). `ConversationContext`
+  (`last_symbols`, `last_metric`; `note`, `resolve`, `reset`) rewrites a follow-up that drops the
+  company/metric using the previous turn — the "multi-hop" resolver. One per conversation; CLI passes
+  one, eval/MCP don't (avoids cross-thread races).
+- **`facts.py`** — **numeric/table-aware layer.** `canonical_metric(label)` normalises a filing label
+  or user phrase to a canonical metric (ordered `_CANON_RULES`, specific-first; `_USER_ABBREV` for
+  PBT/EPS/etc.). `extract_facts_from_chunks(chunks)` mines `financial_results` chunk bodies (the
+  fixed `Label: ₹value crore|per share|number` layout) into `FinancialFact`s, dedup by
+  (symbol, canonical_metric, period, basis); basis read from the title; `period_end` = latest ISO
+  date in the period. `save_facts`/`load_facts` ↔ `facts.jsonl`. `FinancialFactStore(facts)`:
+  `from_jsonl` / `from_chunks` (offline fallback), `symbols()`, `metrics()`, `lookup(metric?, symbols?,
+  period?, latest_only?)` (canonicalises metric, exact-then-substring match), `compare(metric,
+  symbols, period?)` (one row per company, **prefers a consistent basis** — Consolidated > Standalone
+  — then newest period).
 
 ### Ingestion (`financial_rag.ingestion`)
 
@@ -263,6 +302,12 @@ automatically.
 Metadata keys usable as retrieval filters: `symbol`, `period`, `section` (also `doc_type`, `page`,
 `company`, `source_url`, `filing_date`).
 
+**`data/facts.jsonl`** — one JSON object per line (`asdict(FinancialFact)`), derived from the
+`financial_results` chunks (regenerated whenever the corpus is built/ingested, re-derivable offline):
+```json
+{"symbol":"RELIANCE","company":"...","metric":"Revenue From Operations","canonical_metric":"revenue from operations","value":243865.0,"display":"₹243,865.00 crore","unit":"crore","period":"quarter 2024-10-01 to 2024-12-31","period_end":"2024-12-31","basis":"Consolidated","doc_type":"financial_results","source_url":"...","filing_date":"..."}
+```
+
 ---
 
 ## 6. How to run
@@ -289,7 +334,30 @@ sentence-transformers 6.2.0, fastmcp 4.1.4.
 
 ## 7. Status / known notes
 
-**Done in the latest build (readability pass):**
+**Done in the latest build (numeric-aware retrieval + query understanding):**
+- ✅ **Structured fact store** (`retrieval/facts.py`, `models.FinancialFact`): exact numbers mined
+  from the `financial_results` chunks (we control their `Label: value unit` layout) into
+  `data/facts.jsonl` (written by `pipeline._write_facts` on build/ingest; offline fallback derives
+  from chunks). New agent tool **`lookup_financial_metric`** returns exact figures and, for ≥2
+  tickers, a like-for-like comparison (consistent basis). Wired through
+  `FinancialKnowledgeBase.facts` / `lookup_metric` / `compare_metric`.
+- ✅ **Table-aware text retrieval**: `FinancialRetriever` precomputes `numeric_density` per chunk and
+  boosts table-dense chunks ×1.3 when `numeric_intent(query)`. No corpus change (computed at index
+  build), so it works on the committed `chunks.jsonl`.
+- ✅ **Query understanding** (`retrieval/query.py`): `expand_query` (abbreviation→canonical, applied
+  to BM25), multi-company fan-out in `retrieve_financial_context(symbols=...)`, and
+  `ConversationContext` follow-up rewriting wired into the **CLI** (one per conversation; `/reset`
+  clears it). Streamlit intentionally does NOT pass a convo (cached agent is shared across sessions).
+- ✅ Prompt updated (comparison + follow-up guidance, lookup tool). Eval dataset +2 comparison
+  questions (`symbol:null`, q16/q17). Tests: **45 pass** (new `test_facts.py`, `test_query.py`, +3
+  smoke tests). No new env vars (features are always-on).
+- ✅ Evals re-run & README refreshed for the 17-Q set. Retrieval (offline): Hybrid+Reranker Hit@4
+  1.000 / MRR 0.900 / nDCG@4 0.797 over 15 answerable queries. Agent (live, `gemini-3.5-flash-lite`,
+  `--workers 1`): overall/retrieval/keyword/abstention 1.000, hallucination 0.000 — all 17 pass incl.
+  q16/q17. **Free-tier gotcha**: 15 req/min cap → agent eval MUST run `--workers 1` (default 4 trips
+  it); `--judge` ~doubles calls, so faithfulness (prev 4.82/5) is run separately on a paid key.
+
+**Done in a prior build (readability pass):**
 - ✅ Beginner-friendly docstrings added to every module, class, and function across the codebase
   (domain terms get a short plain-English gloss on first use). `SYSTEM_PROMPT` text left unchanged.
 - ✅ Removed the unused `precision_at_k` metric (dead code). No other logic changed; 17 tests still pass.

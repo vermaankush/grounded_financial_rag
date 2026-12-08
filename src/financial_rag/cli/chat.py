@@ -56,11 +56,16 @@ def main() -> None:
               "(copy .env.example to .env).", file=sys.stderr)
         sys.exit(1)
 
+    from financial_rag.retrieval.query import ConversationContext
+
     print(f"Loading agent (model={config.model}, "
           f"embeddings={'on' if config.use_embeddings else 'off'}, "
           f"reranker={'on' if config.use_reranker else 'off'})...")
+    # Per-conversation memory of the last company/metric, so terse follow-ups
+    # ("what about TCS?") are rewritten into full queries before retrieval.
+    convo = ConversationContext()
     try:
-        agent, kb = build_agent(config)
+        agent, kb = build_agent(config, convo=convo)
     except Exception as exc:
         print(f"Failed to start agent: {exc}", file=sys.stderr)
         print("Check that GEMINI_API_KEY is valid and dependencies are installed.", file=sys.stderr)
@@ -98,6 +103,7 @@ def main() -> None:
         if lowered == "/reset":
             # A new thread id gives the MemorySaver a clean conversation history.
             run_config = {"configurable": {"thread_id": config.thread_id + "-" + str(id(user_input))}}
+            convo.reset()  # also forget the last company/metric for follow-ups
             print("Conversation reset.")
             continue
 
@@ -123,7 +129,9 @@ def main() -> None:
             verdict = check_faithfulness(config, user_input, answer, "\n\n".join(context_blocks))
             if verdict.score is not None:
                 tag = "verified" if verdict.faithful else "UNVERIFIED"
-                status = f" | {tag} {verdict.score}/5"
+                n = len(kb.last_sources)
+                src = f"{n} source{'' if n == 1 else 's'}"
+                status = f" | {tag} against {src}, faithfulness score {verdict.score}/5"
                 if not verdict.faithful and verdict.reason:
                     status += f" ({verdict.reason})"
         print(f"\n  [answered in {elapsed:.1f}s | retrieval {kb.retrieval_seconds * 1000:.0f} ms{status}]")

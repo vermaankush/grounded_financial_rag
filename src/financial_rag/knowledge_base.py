@@ -14,8 +14,9 @@ from pathlib import Path
 from typing import Any, Callable, Optional, Set
 
 from .ingestion.pipeline import DEFAULT_DATA_DIR, ingest_company_symbol, load_chunks
-from .models import Chunk
+from .models import Chunk, FinancialFact
 from .retrieval.embeddings import DEFAULT_EMBED_MODEL
+from .retrieval.facts import FACTS_FILENAME, FinancialFactStore
 from .retrieval.index import FinancialRetriever
 from .retrieval.reranker import Reranker
 
@@ -77,6 +78,8 @@ class FinancialKnowledgeBase:
         self.last_sources: list[dict] = []
         self.chunks: list[Chunk] = []
         self.retriever: Optional[FinancialRetriever] = None
+        # Structured numeric facts for exact-figure lookups and comparisons.
+        self.facts: FinancialFactStore = FinancialFactStore([])
         self.reload()
 
     def _load_chunks(self) -> list[Chunk]:
@@ -122,6 +125,16 @@ class FinancialKnowledgeBase:
             embed_model_id=self.embed_model_id,
             vector_store=self.vector_store,
         )
+        self.facts = self._load_facts()
+
+    def _load_facts(self) -> FinancialFactStore:
+        """Load structured numeric facts: the saved `facts.jsonl` if present, else
+        derive them straight from the loaded chunks (so it always works offline)."""
+        facts_path = self.data_dir / FACTS_FILENAME
+        store = FinancialFactStore.from_jsonl(facts_path)
+        if store.is_empty and self.chunks:
+            store = FinancialFactStore.from_chunks(self.chunks)
+        return store
 
     @property
     def size(self) -> int:
@@ -186,3 +199,38 @@ class FinancialKnowledgeBase:
         self.retrieval_seconds += time.perf_counter() - start
         self._record_sources(results)
         return results
+
+    # ------------------------------------------------------------ numeric --
+    def _record_fact_sources(self, facts: list[FinancialFact]) -> None:
+        """Add deduped {filename, url, page} refs for a set of looked-up facts."""
+        seen = {(s["url"], s["page"]) for s in self.last_sources}
+        for f in facts:
+            url = f.source_url or ""
+            if (url, None) in seen:
+                continue
+            seen.add((url, None))
+            filename = url.split("#")[0].rsplit("/", 1)[-1] or (f.symbol or "source")
+            self.last_sources.append({"filename": filename, "url": url, "page": None})
+
+    def lookup_metric(
+        self,
+        metric: Optional[str] = None,
+        symbols: Optional[list[str]] = None,
+        period: Optional[str] = None,
+        latest_only: bool = False,
+    ) -> list[FinancialFact]:
+        """Exact numeric lookup over the structured fact store (records sources)."""
+        facts = self.facts.lookup(metric=metric, symbols=symbols, period=period, latest_only=latest_only)
+        self._record_fact_sources(facts)
+        return facts
+
+    def compare_metric(
+        self,
+        metric: str,
+        symbols: list[str],
+        period: Optional[str] = None,
+    ) -> list[FinancialFact]:
+        """One figure per company for a metric, for like-for-like comparison."""
+        facts = self.facts.compare(metric=metric, symbols=symbols, period=period)
+        self._record_fact_sources(facts)
+        return facts

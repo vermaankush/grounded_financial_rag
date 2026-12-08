@@ -34,6 +34,14 @@ Sources:
 - **Two-stage retrieval** — stage 1: metadata-aware BM25 (preserves `7.6%`, `$100`, `FY25`,
   `2025-26`) fused with dense embeddings via Reciprocal Rank Fusion; stage 2: a **cross-encoder
   reranker** reorders the candidate pool so the agent sees only the most relevant chunks.
+- **Numeric / table-aware retrieval** — a structured fact table (`data/facts.jsonl`) extracted from
+  the quarterly XBRL gives the agent a `lookup_financial_metric` tool that returns the **exact
+  figure** for a named metric (with period and standalone/consolidated basis) instead of asking the
+  model to read a number out of prose. Text search also **boosts table-dense passages** when a
+  question asks for a figure.
+- **Query understanding** — financial abbreviations are expanded for recall (`PBT` → *profit before
+  tax*), **multi-company comparisons** are retrieved side by side in one call, and terse
+  **follow-ups** ("what about TCS?") are rewritten from conversation history before retrieval.
 - **Strict grounding** — the agent retrieves before answering, answers only from the retrieved
   passages, and refuses to fill gaps from outside knowledge.
 - **Faithfulness guardrail** — after answering, an LLM judge checks the answer is supported by the
@@ -151,9 +159,12 @@ In-chat commands: `/help`, `/companies`, `/reset`, `/exit`. The repo ships with 
 ```
 
 The **agent** (`financial_rag.agent`) is a LangGraph ReAct loop: Gemini decides when to call the
-`retrieve_financial_context` tool, reads the retrieved passages, and composes a grounded answer.
-Behind the tool, retrieval runs in **two stages** — fast hybrid recall of a wide candidate pool,
-then a cross-encoder reranker that promotes the truly relevant chunks before they reach the LLM.
+`retrieve_financial_context` tool (narrative search) or `lookup_financial_metric` tool (exact
+figures from the structured fact table), reads what comes back, and composes a grounded answer.
+Behind the tools, retrieval runs in **two stages** — fast hybrid recall of a wide candidate pool,
+then a cross-encoder reranker that promotes the truly relevant chunks before they reach the LLM —
+and a lightweight **query-understanding layer** expands financial abbreviations, resolves follow-up
+questions from conversation history, and fans a comparison out across companies.
 Dense recall uses an in-memory numpy index by default, or **pgvector (Postgres)** when configured
 (see [Vector store](#vector-store-pgvector-optional)); BM25 and the reranker stay in-process either
 way. After the answer, the **guardrail** verifies it against the retrieved context. The **offline
@@ -174,16 +185,22 @@ See [`CODEBASE_REFERENCE.md`](CODEBASE_REFERENCE.md) for the full module map.
   …) into readable narrative passages, tagged standalone vs consolidated and by reporting period.
 - Both are split into ~250-word overlapping chunks, each carrying **citation metadata** (company,
   title, section, page/period, source URL) and a stable id (SHA1 of the body). Output:
-  `data/chunks.jsonl`.
+  `data/chunks.jsonl`. The quarterly figures are also distilled into a **structured fact table**
+  (`data/facts.jsonl`): one row per metric/period/basis with its exact value.
 
-**2. Retrieval (two stages).** BM25 with a finance-aware tokenizer (keeps `7.6%`, `$100`, `FY25`,
-`2025-26`) plus dense embeddings (bge-small) are fused via Reciprocal Rank Fusion to recall a wide
-candidate pool; a cross-encoder reranker then re-scores each query–chunk pair and keeps the best
-`top_k`. The embedding matrix is cached to disk, so only the first run pays the embedding cost.
+**2. Retrieval (two stages + numeric lookup).** BM25 with a finance-aware tokenizer (keeps `7.6%`,
+`$100`, `FY25`, `2025-26`) plus dense embeddings (bge-small) are fused via Reciprocal Rank Fusion to
+recall a wide candidate pool; a cross-encoder reranker then re-scores each query–chunk pair and
+keeps the best `top_k`. A **query-understanding layer** (`retrieval/query.py`) expands abbreviations
+for BM25 recall and resolves conversational follow-ups, and **table-dense passages are boosted** for
+figure questions. For a precise metric the agent can skip prose entirely and read the exact number
+from the **fact store** (`retrieval/facts.py`), which also lines a metric up across companies for
+comparisons. The embedding matrix is cached to disk, so only the first run pays the embedding cost.
 
-**3. Agent (`financial_rag.agent`).** A LangGraph ReAct loop: Gemini calls the retrieval tool, reads
-the passages, and writes a concise, stakeholder-formatted answer (headline figure in bold, period
-and basis explicit) — or abstains when the filings don't cover the question.
+**3. Agent (`financial_rag.agent`).** A LangGraph ReAct loop: Gemini calls the retrieval and
+numeric-lookup tools, reads what they return, and writes a concise, stakeholder-formatted answer
+(headline figure in bold, period and basis explicit) — or abstains when the filings don't cover the
+question.
 
 **4. Guardrail.** After the answer, an LLM judge verifies it against the retrieved context and
 surfaces a verified / unverified verdict (also the eval's faithfulness metric).
@@ -252,6 +269,9 @@ app without leaving the chat.
   can't answer (a future forecast, a live share price), so the agent must decline. These must *not*
   just name a company that isn't loaded — the agent would simply fetch it with its ingestion tool,
   which is why an earlier version of this suite failed to measure abstention at all.
+- **Comparison questions** — a couple of cross-company questions (`symbol: null`, e.g. "Compare the
+  revenue of Reliance and TCS") exercise the multi-company retrieval/lookup path; their relevant set
+  spans both companies' chunks.
 
 Extend the suite by appending lines — no code changes needed.
 
@@ -269,22 +289,21 @@ Computed per query over the ranked chunk ids each configuration returns, then av
 
 Three configurations are compared so the reranker's contribution is isolated and measurable:
 
-<!-- RETRIEVAL_RESULTS (generated by `finrag-eval`, k=4, candidate_k=20, RELIANCE+TCS corpus, 13 answerable queries) -->
+<!-- RETRIEVAL_RESULTS (generated by `finrag-eval`, k=4, candidate_k=20, RELIANCE+TCS corpus, 15 answerable queries incl. 2 comparisons) -->
 ```
 Config                     Hit@4   Recall@4        MRR     nDCG@4
 -----------------------------------------------------------------
-BM25 only                  0.769      0.062      0.610      0.489
-Hybrid (BM25+dense)        0.923      0.129      0.938      0.816
-Hybrid + Reranker          1.000      0.157      0.910      0.822
+BM25 only                  0.733      0.055      0.608      0.507
+Hybrid (BM25+dense)        0.933      0.117      0.880      0.792
+Hybrid + Reranker          1.000      0.139      0.900      0.797
 ```
 
-Dense fusion is the big win over BM25 alone — **MRR 0.61 → 0.94**, **nDCG@4 0.49 → 0.82**. The
-cross-encoder reranker then lifts **Hit@4 to 1.0** and nudges Recall@4 and nDCG@4 higher: it
-reliably pulls every relevant chunk into the top-4 the agent actually sees. MRR dips very slightly
-because the fused score already ranked the first relevant chunk near the top, so there is little
-room left to improve rank-1. Recall@4 is low in absolute terms by design — the weak keyword labels
-mark many chunks relevant (e.g. "tax" matches hundreds), so Hit@4 / MRR / nDCG are the headline
-signals here.
+Dense fusion is the big win over BM25 alone — **MRR 0.61 → 0.88**, **nDCG@4 0.51 → 0.79**. The
+cross-encoder reranker then lifts **Hit@4 to 1.0** and nudges MRR / Recall@4 / nDCG@4 higher: it
+reliably pulls every relevant chunk into the top-4 the agent actually sees. Recall@4 is low in
+absolute terms by design — the weak keyword labels mark many chunks relevant (e.g. "tax" matches
+hundreds), so Hit@4 / MRR / nDCG are the headline signals here. (Measured over the 15 answerable
+queries, which now include two cross-company comparisons.)
 
 ### Agent metrics
 
@@ -300,26 +319,31 @@ Each question is run end to end through the agent, then graded
 | **hallucination_rate** | unanswerable questions it answered anyway (**lower is better**). |
 | **mean_faithfulness** | with `--judge`: average 1–5 LLM-judge score that the answer is supported by its retrieved context (the runtime guardrail, reused). |
 
-Measured with `finrag-eval --mode agent --judge` on the RELIANCE + TCS corpus (model
-`gemini-3.5-flash-lite`, 15 questions — 13 answerable plus 2 out-of-filing abstention tests, a
-revenue forecast and a live share price):
+Measured with `finrag-eval --mode agent` on the RELIANCE + TCS corpus (model
+`gemini-3.5-flash-lite`, 17 questions — 15 answerable, including two cross-company comparisons, plus
+2 out-of-filing abstention tests, a revenue forecast and a live share price):
 
 ```
-Agent evaluation over 15 questions:
+Agent evaluation over 17 questions:
   overall_accuracy         1.000
   retrieval_rate           1.000
   keyword_accuracy         1.000
   answer_correct           1.000
   abstention_accuracy      1.000
   hallucination_rate       0.000
-  mean_faithfulness(1-5)   4.818
 ```
 
-Every answer was grounded in retrieved passages and stated the expected figure; the LLM judge scored
-answers 4.8/5 on average for faithfulness; and the agent correctly **declined both out-of-filing
-questions** (it does not forecast or quote live prices), so `hallucination_rate` is 0. Note: the
-abstention tests deliberately use requests the filings can't satisfy — asking about a company that
-simply isn't loaded doesn't test abstention, because the agent will fetch it with its ingestion tool.
+Every answer was grounded in retrieved passages and stated the expected figure — including the two
+new comparison questions, which fan out across both companies; and the agent correctly **declined
+both out-of-filing questions** (it does not forecast or quote live prices), so `hallucination_rate`
+is 0. Note: the abstention tests deliberately use requests the filings can't satisfy — asking about a
+company that simply isn't loaded doesn't test abstention, because the agent will fetch it with its
+ingestion tool.
+
+The LLM-judge **faithfulness** score (`--judge`) is run separately; on an earlier 15-question run it
+averaged **4.82/5**. It isn't re-run on every pass here because the judge roughly doubles the call
+volume, which trips Gemini's free-tier 15 req/min limit — run `finrag-eval --mode agent --judge
+--workers 1` on a paid key to refresh it.
 
 ## Tech stack
 
@@ -330,6 +354,8 @@ simply isn't loaded doesn't test abstention, because the agent will fetch it wit
 | Embeddings | `sentence-transformers` — BAAI/bge-small-en-v1.5 |
 | Reranker | cross-encoder — ms-marco-MiniLM-L-6-v2 |
 | Lexical search | custom finance-aware BM25, fused with dense via RRF (NumPy) |
+| Query understanding | deterministic abbreviation expansion, comparison fan-out, follow-up resolution |
+| Numeric facts | structured fact store extracted from XBRL (`data/facts.jsonl`) for exact figures |
 | Vector store (optional) | pgvector (Postgres) via `psycopg` — ANN dense backend |
 | Parsing | `pypdf` (PDF), `defusedxml` (XBRL) |
 | Interfaces | Streamlit (web), FastMCP (MCP server), argparse CLIs |
@@ -343,18 +369,20 @@ src/financial_rag/
 ├── agent/          LangGraph agent
 │   ├── config.py      env-driven settings (AgentConfig)
 │   ├── prompts.py     strict-grounding, stakeholder-formatting system prompt
-│   ├── tools.py       retrieval + ingestion tools
+│   ├── tools.py       retrieval + numeric-lookup + ingestion tools
 │   ├── graph.py       build_agent / build_knowledge_base / build_llm (Gemini)
 │   ├── session.py     message_text + answer_and_sources (shared by CLI/UI/eval)
 │   └── guardrail.py   faithfulness guardrail (check_faithfulness)
-├── knowledge_base.py   FinancialKnowledgeBase — two-stage retrieval facade + per-turn sources/timing
-├── retrieval/      index.py (BM25 + numpy dense + RRF), embeddings.py (+ cache), reranker.py
+├── knowledge_base.py   FinancialKnowledgeBase — two-stage retrieval + numeric facts + per-turn sources
+├── retrieval/      index.py (BM25 + numpy dense + RRF + table boost), embeddings.py (+ cache),
+│                   reranker.py, query.py (expansion/comparison/follow-ups), facts.py (numeric store)
 ├── evaluation/     metrics, dataset, retrieval + agent eval, finrag-eval CLI
 ├── ingestion/      client.py, pipeline.py, chunking.py, parsers/{pdf,xbrl}.py
 ├── cli/            chat.py, ingest.py
 ├── mcp/            server.py
 └── models.py       Passage, Chunk dataclasses
 data/chunks.jsonl          prebuilt corpus (RELIANCE + TCS)
+data/facts.jsonl           structured numeric facts extracted from the corpus
 data/eval/questions.jsonl  labelled evaluation dataset
 tests/                     offline tests (no API key needed)
 ```
@@ -382,6 +410,10 @@ pytest                      # offline tests: metrics, dataset, guardrail parsing
 
 - End-to-end **RAG** over messy real-world documents (PDF + XBRL) with citation-preserving chunking.
 - **Two-stage retrieval** (hybrid recall + cross-encoder reranking) with a measured, reproducible lift.
+- **Numeric-aware retrieval** — a structured fact store for exact figures and like-for-like
+  cross-company comparisons, plus table-dense passage boosting for figure questions.
+- **Query understanding** — abbreviation expansion, multi-company fan-out, and conversational
+  follow-up resolution ahead of retrieval.
 - **Evaluation-driven development** — an offline harness with IR metrics and LLM-as-judge faithfulness.
 - **Anti-hallucination by design** — strict grounding, explicit abstention, and a faithfulness guardrail.
 - **Production hygiene** — embedding cache, clean `src/` packaging, env-driven config, tests, and four

@@ -13,3 +13,5 @@
 {"id": "q13", "question": "What were TCS's employee benefit expenses?", "answerable": true, "symbol": "TCS", "expected_keywords": ["employee benefit"]}
 {"id": "q14", "question": "What will Reliance's revenue be in FY 2030-31?", "answerable": false, "symbol": "RELIANCE", "expected_keywords": []}
 {"id": "q15", "question": "What is TCS's current share price today?", "answerable": false, "symbol": "TCS", "expected_keywords": []}
+{"id": "q16", "question": "Compare the revenue from operations of Reliance and TCS.", "answerable": true, "symbol": null, "expected_keywords": ["revenue from operations"]}
+{"id": "q17", "question": "Which company had higher profit before tax, Reliance or TCS?", "answerable": true, "symbol": null, "expected_keywords": ["profit before tax"]}
