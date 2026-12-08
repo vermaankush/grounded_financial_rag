@@ -28,6 +28,25 @@ def _to_int(value) -> int:
     return int(value) if str(value).isdigit() else 0
 
 
+def _write_facts(out_dir: Path) -> int:
+    """Rebuild the structured-fact table (`facts.jsonl`) from the current corpus.
+
+    Facts are derived from the chunks we just wrote (the quarterly-results rows), so
+    this always mirrors `chunks.jsonl`. Imported lazily to keep ingestion startup
+    from pulling in the whole retrieval package. Returns the number of facts written.
+    """
+    # Lazy import: avoids coupling module import to the retrieval package.
+    from ..retrieval.facts import extract_facts_from_chunks, save_facts
+
+    chunk_file = out_dir / "chunks.jsonl"
+    if not chunk_file.exists():
+        return 0
+    facts = extract_facts_from_chunks(load_chunks(out_dir))
+    save_facts(out_dir / "facts.jsonl", facts)
+    print(f"Wrote {len(facts)} structured facts to {out_dir / 'facts.jsonl'}")
+    return len(facts)
+
+
 def annual_report_passages(client: NSEClient, symbol: str, max_reports: int) -> list[Passage]:
     """Download a company's most recent annual reports, extract their financially
     relevant pages, and return them as Passage objects (a block of text plus its
@@ -119,6 +138,7 @@ def build_corpus(symbols: list[str], out_dir: Path, max_reports: int, max_filing
         for c in chunks:
             fh.write(json.dumps(asdict(c), ensure_ascii=False) + "\n")
     print(f"Wrote {len(chunks)} chunks to {out_file}")
+    _write_facts(out_dir)  # derive the structured numeric facts alongside the chunks
     return chunks
 
 
@@ -172,5 +192,6 @@ def ingest_company_symbol(
         with out_file.open("a", encoding="utf-8") as fh:
             for c in chunks_to_write:
                 fh.write(json.dumps(asdict(c), ensure_ascii=False) + "\n")
+        _write_facts(out_dir)  # refresh the fact table to include the new company
 
     return chunks_to_write

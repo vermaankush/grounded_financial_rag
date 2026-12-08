@@ -29,3 +29,6 @@ data/.embeddings.npz
 
 # Reproducible lockfile (optional, generated)
 requirements.lock.txt
+
+#Reference file
+CODEBASE_REFERENCE.md

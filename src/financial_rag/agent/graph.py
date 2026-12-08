@@ -26,6 +26,7 @@ from financial_rag.agent.prompts import SYSTEM_PROMPT
 from financial_rag.agent.tools import build_tools
 from financial_rag.knowledge_base import FinancialKnowledgeBase
 from financial_rag.retrieval.embeddings import load_embed_fn
+from financial_rag.retrieval.query import ConversationContext
 from financial_rag.retrieval.reranker import load_reranker
 
 
@@ -70,9 +71,17 @@ def build_llm(config: AgentConfig) -> ChatGoogleGenerativeAI:
     return ChatGoogleGenerativeAI(**kwargs)
 
 
-def build_agent(config: Optional[AgentConfig] = None, kb: Optional[FinancialKnowledgeBase] = None):
+def build_agent(
+    config: Optional[AgentConfig] = None,
+    kb: Optional[FinancialKnowledgeBase] = None,
+    convo: Optional[ConversationContext] = None,
+):
     """
     Build the compiled agent.
+
+    `convo` (optional) is a per-conversation memory of the last company/metric, used
+    to rewrite terse follow-up queries before retrieval. Single-conversation callers
+    (CLI, web UI) pass one; concurrent/stateless callers (eval) leave it None.
 
     Returns:
         (agent, kb) - the LangGraph app and the FinancialKnowledgeBase it uses.
@@ -81,7 +90,7 @@ def build_agent(config: Optional[AgentConfig] = None, kb: Optional[FinancialKnow
     kb = kb or build_knowledge_base(config)
 
     llm = build_llm(config)
-    tools = build_tools(kb, top_k=config.top_k)
+    tools = build_tools(kb, top_k=config.top_k, convo=convo)
 
     agent = create_agent(
         llm,

@@ -50,3 +50,33 @@ def test_retrieve_tool_is_grounded():
     out = tools["retrieve_financial_context"].invoke({"query": "operating revenue"})
     assert "Source:" in out        # compact citation: file name, page, passage number
     assert "passage 1" in out.lower()
+
+
+@needs_corpus
+def test_lookup_metric_tool_returns_a_figure():
+    kb = FinancialKnowledgeBase()
+    from financial_rag.agent.tools import build_tools
+
+    tools = {t.name: t for t in build_tools(kb, top_k=2)}
+    assert "lookup_financial_metric" in tools
+    symbols = kb.companies()
+    out = tools["lookup_financial_metric"].invoke(
+        {"metric": "revenue from operations", "symbol": symbols[0]}
+    )
+    assert "crore" in out.lower()  # an exact figure, formatted in crore
+
+
+@needs_corpus
+def test_retrieve_tool_multi_company_groups_results():
+    kb = FinancialKnowledgeBase()
+    from financial_rag.agent.tools import build_tools
+
+    symbols = kb.companies()
+    if len(symbols) < 2:
+        return  # single-company corpus: nothing to compare
+    tools = {t.name: t for t in build_tools(kb, top_k=2)}
+    out = tools["retrieve_financial_context"].invoke(
+        {"query": "revenue from operations", "symbols": symbols[:2]}
+    )
+    for sym in symbols[:2]:
+        assert f"=== {sym} ===" in out  # one labelled block per company

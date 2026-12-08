@@ -19,6 +19,30 @@ import numpy as np
 #local imports
 from ..models import Chunk
 from .embeddings import embeddings_signature, load_cached_embeddings, save_cached_embeddings
+from .query import expand_query, numeric_intent
+
+# A line that looks like a table row: a number (optionally ₹/%/crore) with at least
+# one more number or a label:value shape. Used to score how "table-heavy" a chunk is.
+_TABLE_ROW = re.compile(
+    r"(₹|rs\.?|inr)?\s*-?\(?\d[\d,]*(?:\.\d+)?\)?\s*(%|crore|lakh|per share)?"
+    r".*?-?\(?\d[\d,]*(?:\.\d+)?\)?|:\s*₹?\s*-?\d",
+    re.I,
+)
+# How strongly to favour table-dense chunks when the query clearly wants a figure.
+NUMERIC_BOOST = 1.3
+NUMERIC_DENSITY_THRESHOLD = 0.3
+
+
+def numeric_density(text: str) -> float:
+    """Fraction of a chunk's non-empty lines that look like numeric/table rows.
+
+    1.0 means every line is a figure row (a financial statement); ~0 means prose.
+    Used to nudge table-heavy passages up the ranking for "what was X?" questions.
+    """
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        return 0.0
+    return sum(1 for ln in lines if _TABLE_ROW.search(ln)) / len(lines)
 
 
 def _normalize_rows(mat: np.ndarray) -> np.ndarray:
@@ -200,6 +224,11 @@ class FinancialRetriever:
         self.vector_store = vector_store
         self._by_id = {c.chunk_id: c for c in chunks}
         self.chunk_embeddings: Optional[np.ndarray] = None
+        # Precompute how table-heavy each chunk is, so numeric queries can favour
+        # financial-statement rows without re-scanning text on every search.
+        self._numeric_density = {
+            c.chunk_id: numeric_density(extract_header_and_body(c.text)[1]) for c in chunks
+        }
 
         # Build the in-memory matrix only for the local backend; with a vector store
         # the document vectors live in Postgres (embed_fn still embeds the query).
@@ -254,10 +283,12 @@ class FinancialRetriever:
         """
         candidate_k = min(len(self.chunks), top_k * 4)
 
-        # 1. Lexical BM25 ranking
-        bm25_ranked = self.bm25.search(query, top_k=candidate_k, filters=filters)
+        # 1. Lexical BM25 ranking. Expand financial abbreviations ("PBT" -> "profit
+        #    before tax") so keyword search matches the way filings phrase things.
+        bm25_ranked = self.bm25.search(expand_query(query), top_k=candidate_k, filters=filters)
 
-        # 2. Dense semantic ranking (if embedding function provided)
+        # 2. Dense semantic ranking (if embedding function provided). Embeddings read
+        #    the natural question best, so the original query is used here.
         dense_ranked = self._dense_search(query, top_k=candidate_k) if self.embed_fn else []
 
         # 3. Reciprocal Rank Fusion (RRF)
@@ -279,6 +310,13 @@ class FinancialRetriever:
             for cid, chunk in chunk_map.items():
                 if chunk.metadata.get("section") in boost_sections:
                     rrf_scores[cid] *= 1.25
+
+        # Numeric/table awareness: when the question wants a figure, lift the
+        # table-heavy chunks (financial-statement rows) above surrounding prose.
+        if numeric_intent(query):
+            for cid in chunk_map:
+                if self._numeric_density.get(cid, 0.0) >= NUMERIC_DENSITY_THRESHOLD:
+                    rrf_scores[cid] *= NUMERIC_BOOST
 
         # Format and return final sorted results
         final_ranked = [
